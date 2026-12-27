@@ -1001,12 +1001,12 @@ impl MetadataDb {
     }
 
     /// Clears a stale content hash after a completed read when semantic
-    /// indexing is off, leaving indexed_gen untouched so a future semantic
-    /// pass still picks the node up.
+    /// indexing is off and re-queues the node so a later semantic pass can
+    /// rebuild its hash.
     pub fn clear_node_content_hash_only(&self, node_id: u64) -> Result<(), String> {
         let conn = self.conn.lock();
         conn.execute(
-            "UPDATE nodes SET content_hash = NULL
+            "UPDATE nodes SET content_hash = NULL, indexed_gen = 0
              WHERE id = ?1 AND content_hash IS NOT NULL",
             params![node_id as i64],
         )

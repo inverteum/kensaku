@@ -181,7 +181,7 @@ fn modified_secs(meta: &std::fs::Metadata) -> u64 {
 /// read. Used under the metadata write lock so a stale detached worker cannot
 /// downgrade a newer metadata row; comparing against the disk (not ordering
 /// mtimes) also handles restored/older mtimes from `cp -p` or `git checkout`.
-fn path_matches_version(path: &Path, modified: u64, size: u64) -> bool {
+pub(crate) fn path_matches_version(path: &Path, modified: u64, size: u64) -> bool {
     std::fs::metadata(path)
         .ok()
         .is_some_and(|meta| meta.len() == size && modified_secs(&meta) == modified)

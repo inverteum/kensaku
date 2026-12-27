@@ -722,6 +722,7 @@ fn extract_document_tracked(
                         "[Kensaku] Text extraction panicked; leaving pending: {}",
                         worker_path.display()
                     );
+                    worker_retry.store(true, Ordering::SeqCst);
                     None
                 });
                 // Ignore send errors: the caller may have timed out already.

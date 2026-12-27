@@ -1245,7 +1245,20 @@ impl IndexerManager {
                 // Single writer for both indexes (Tantivy requires one).
                 let index_guard = content_index.read();
                 let c_index = index_guard.as_ref();
-                for work in rx {
+                for mut work in rx {
+                    if !work.retry
+                        && work.content.is_none()
+                        && !crate::indexer::watcher::path_matches_version(
+                            &work.path,
+                            work.modified,
+                            work.size,
+                        )
+                    {
+                        // A file rewritten during extraction must not let an
+                        // empty read erase the content saved for its newer
+                        // version; keep it pending for a bounded reread.
+                        work.retry = true;
+                    }
                     if !work.retry {
                         completed_paths.insert(work.path.clone());
                     }
