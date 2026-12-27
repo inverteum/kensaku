@@ -1246,8 +1246,11 @@ fn handle_file_upsert(
     let char_bloom = crate::search::fuzzy::compute_char_mask(&name);
 
     let will_read = !is_dir
+        && !crate::indexer::extract::is_name_only_path(path)
         && !is_cloud_placeholder(&meta)
-        && (is_indexable_extension(extension.as_deref()) || is_indexable_file_name(&name));
+        && (is_indexable_extension(extension.as_deref())
+            || is_indexable_file_name(&name)
+            || crate::indexer::extract::external::handles(path));
     let entry = FileEntry {
         id: 0,
         path: path.to_path_buf(),

@@ -1102,6 +1102,7 @@ impl IndexerManager {
             // (including a definitive empty result). Cancellation or a skipped
             // job leaves the path out, so pending rows stay pending.
             let mut completed_paths: HashSet<PathBuf> = HashSet::new();
+            let mut failed_commit_paths: HashSet<PathBuf> = HashSet::new();
             // Files whose extraction did not finish this crawl. They keep (or
             // gain) the pending flag so the next crawl retries them; before,
             // a timed-out or OCR-less image was recorded as "no text" forever.
@@ -1418,6 +1419,7 @@ impl IndexerManager {
                             let mut store = metadata.write();
                             for path in &completed_paths {
                                 store.set_content_pending(path);
+                                failed_commit_paths.insert(path.clone());
                             }
                         }
                         if let Some(db) = db_handle.as_ref()
@@ -1478,7 +1480,7 @@ impl IndexerManager {
             // better than nothing) and they stay pending for the next crawl.
             let ocr_on = crate::indexer::extract::ocr_enabled();
             for path in &pending_images {
-                if retry_paths.contains(path) {
+                if retry_paths.contains(path) || failed_commit_paths.contains(path) {
                     continue;
                 }
                 if !completed_paths.contains(path) {
@@ -1657,10 +1659,22 @@ impl IndexerManager {
             }
 
             // Final commit
+            let mut final_commit_ok = true;
             if let Some(c_index) = content_index.read().as_ref()
                 && let Err(error) = c_index.commit()
             {
+                final_commit_ok = false;
                 crate::say_err!("[Kensaku Indexer] final content commit failed: {error}");
+            }
+            if !failed_commit_paths.is_empty() {
+                let mut store = metadata.write();
+                for path in &failed_commit_paths {
+                    if final_commit_ok && !retry_paths.contains(path) {
+                        store.clear_content_pending(path);
+                    } else {
+                        store.set_content_pending(path);
+                    }
+                }
             }
 
             last_reconcile_unix_secs.store(now_unix_secs(), Ordering::Relaxed);

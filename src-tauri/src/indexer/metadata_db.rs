@@ -349,6 +349,7 @@ impl MetadataDb {
                width = CASE WHEN nodes.modified != excluded.modified OR nodes.size != excluded.size THEN NULL ELSE nodes.width END,
                height = CASE WHEN nodes.modified != excluded.modified OR nodes.size != excluded.size THEN NULL ELSE nodes.height END,
                phash = CASE WHEN nodes.modified != excluded.modified OR nodes.size != excluded.size THEN NULL ELSE nodes.phash END,
+               content_pending = CASE WHEN nodes.content_pending != 0 OR excluded.content_pending != 0 THEN 1 ELSE 0 END,
                indexed_gen = CASE WHEN nodes.modified != excluded.modified OR nodes.size != excluded.size THEN 0 ELSE nodes.indexed_gen END,
                retry_count = CASE WHEN nodes.modified != excluded.modified OR nodes.size != excluded.size THEN 0 ELSE nodes.retry_count END
              RETURNING id",
@@ -2014,6 +2015,25 @@ mod tests {
             reloaded.content_pending,
             "upsert must not reset a pending flag"
         );
+    }
+
+    #[test]
+    fn upsert_preserves_content_pending_flag() {
+        let temp = TempDb::new("upsert-pending");
+        let db = temp.db();
+        let path = temp.dir.join("note.txt");
+        let mut first = entry(&path, false);
+        first.content_pending = true;
+        let id = db.upsert(&first).expect("insert pending row");
+        let second = entry(&path, false);
+        db.upsert(&second).expect("update row");
+        let loaded = db.load_all().expect("reload rows");
+        let row = loaded.iter().find(|e| e.id == id).expect("row");
+        assert!(row.content_pending, "upsert must preserve pending");
+        db.clear_content_pending(&path).expect("clear pending");
+        let loaded = db.load_all().expect("reload after clear");
+        let row = loaded.iter().find(|e| e.id == id).expect("row");
+        assert!(!row.content_pending, "clear must persist");
     }
 
     #[test]
