@@ -1491,6 +1491,7 @@ impl IndexerManager {
                     metadata.write().set_content_pending(path);
                 } else {
                     given_up += 1;
+                    metadata.write().clear_content_pending(path);
                 }
             }
             if !retry_paths.is_empty() {

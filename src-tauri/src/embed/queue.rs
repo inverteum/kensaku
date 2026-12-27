@@ -228,7 +228,7 @@ impl EmbeddingQueue {
                             &path,
                             crate::indexer::extract::content_max_text_bytes() as u64,
                         );
-                        let Some(content) = content else {
+                        let Some(content) = content.filter(|_| !retry) else {
                             if retry {
                                 // Leave indexed_gen = 0 while transiently broken;
                                 // defer this node for the current pass, keep its
@@ -261,14 +261,23 @@ impl EmbeddingQueue {
                             // Definitive empty read: clear vectors derived from
                             // text that is no longer present, but only if the
                             // file version the queue read is still current.
-                            retry_attempts.remove(&node_id);
-                            processed_in_pass += 1;
-                            if db
-                                .finish_empty_embedding_node(node_id, modified, size)
-                                .unwrap_or(false)
-                            {
-                                let ids = HashSet::from([node_id]);
-                                unit_store.write().remove_units_for_nodes(&ids);
+                            match db.finish_empty_embedding_node(node_id, modified, size) {
+                                Ok(removed) => {
+                                    retry_attempts.remove(&node_id);
+                                    processed_in_pass += 1;
+                                    if removed {
+                                        let mut store = unit_store.write();
+                                        if store.has_units_for_node(node_id) {
+                                            let ids = HashSet::from([node_id]);
+                                            store.remove_units_for_nodes(&ids);
+                                        }
+                                    }
+                                }
+                                Err(_) => {
+                                    // Keep the node excluded so a failing DB
+                                    // cleanup cannot spin or starve other files.
+                                    excluded.insert(node_id);
+                                }
                             }
                             continue;
                         };

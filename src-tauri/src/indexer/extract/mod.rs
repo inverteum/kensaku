@@ -1198,9 +1198,9 @@ mod tests {
         let _registry = crate::indexer::extract::external::REGISTRY_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        set_external_extractors(vec![extractor]);
+        external::set_extractors(vec![extractor]);
         let (document, retry) = extract_document_checked(&file.path, 1_000_000);
-        set_external_extractors(Vec::new());
+        external::set_extractors(Vec::new());
         assert!(document.is_none());
         assert!(retry, "external extractor error must keep prior text");
     }
