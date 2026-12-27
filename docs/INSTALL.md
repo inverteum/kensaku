@@ -168,8 +168,12 @@ Every release still ships `SHA256SUMS`; verify any platform with
   second copy.
 - **Scoop:** run `scoop update kensaku` after quitting Kensaku from the system
   tray. Scoop preserves the portable `data` directory across updates.
-- **winget, Homebrew, Flatpak, AUR:** not published yet. Use the one-line
-  installer or a manual bundle for now.
+- **winget (community-maintained):** `winget install yjid.Kensaku`, and
+  `winget upgrade yjid.Kensaku` for later versions.
+- **AUR (community-maintained):** install `kensaku-search-bin` with an AUR
+  helper. `kensaku-bin` is an unrelated dictionary app.
+- **Homebrew, Flatpak:** not published yet. Use the one-line installer or a
+  manual bundle for now.
 
 See [UPDATER.md](UPDATER.md) for the update flow and signing details.
 
