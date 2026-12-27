@@ -239,12 +239,22 @@ fn apply_settled(
         if pending.subtree {
             spawn_reindex_subtree(path, cfg, metadata, content_index);
         } else {
-            handle_file_upsert(&path, metadata, content_index);
+            let _ = handle_file_upsert(&path, metadata, content_index);
         }
         return;
     }
 
-    handle_file_upsert(&path, metadata, content_index);
+    if !handle_file_upsert(&path, metadata, content_index) {
+        queue.paths.insert(
+            path,
+            PendingUpsert {
+                deadline: now + FRESH_RETRY,
+                first_seen: pending.first_seen,
+                fingerprint: None,
+                subtree: false,
+            },
+        );
+    }
 }
 
 pub fn start_file_watcher(
@@ -1077,6 +1087,7 @@ fn reindex_subtree_with_stop(
             {
                 let mut metadata_guard = metadata.write();
                 if !path_matches_version(&path, modified, size) {
+                    metadata_guard.set_content_pending(&path);
                     continue;
                 }
                 metadata_guard.add(entry);
@@ -1116,26 +1127,55 @@ fn reindex_subtree_with_stop(
                 &path,
                 crate::indexer::extract::content_max_text_bytes() as u64,
             );
-            let _ = update_pending_if_current(&path, modified, size, &metadata, retry);
+            if retry {
+                let _ = update_pending_if_current(&path, modified, size, &metadata, true);
+            }
             if let Some(content) = content.as_deref() {
+                let mut index_ok = content_index.read().is_none();
                 if apply_if_current_version(&path, modified, size, &metadata, || {
                     if let Some(c_index) = content_index.read().as_ref() {
-                        let _ =
-                            c_index.add_or_update(&path, &name, content, modified, size, extension);
+                        index_ok = c_index
+                            .add_or_update(&path, &name, content, modified, size, extension)
+                            .is_ok();
                     }
                 }) {
+                    let committed = content_index
+                        .read()
+                        .as_ref()
+                        .is_none_or(|c_index| c_index.commit().is_ok());
+                    let _ = update_pending_if_current(
+                        &path,
+                        modified,
+                        size,
+                        &metadata,
+                        !(index_ok && committed),
+                    );
                     pending_commits += 1;
                 }
-            } else if !retry
-                && apply_if_current_version(&path, modified, size, &metadata, || {
+            } else if !retry && path_matches_version(&path, modified, size) {
+                let mut index_ok = content_index.read().is_none();
+                if apply_if_current_version(&path, modified, size, &metadata, || {
                     if let Some(c_index) = content_index.read().as_ref() {
                         // A definitive empty read replaces stale text instead
                         // of leaving the old document searchable.
-                        let _ = c_index.remove(&path);
+                        index_ok = c_index.remove(&path).is_ok();
                     }
-                })
-            {
-                pending_commits += 1;
+                }) {
+                    let committed = content_index
+                        .read()
+                        .as_ref()
+                        .is_none_or(|c_index| c_index.commit().is_ok());
+                    let _ = update_pending_if_current(
+                        &path,
+                        modified,
+                        size,
+                        &metadata,
+                        !(index_ok && committed),
+                    );
+                    pending_commits += 1;
+                }
+            } else if !retry && !path_matches_version(&path, modified, size) {
+                let _ = update_pending_if_current(&path, modified, size, &metadata, true);
             }
             if pending_commits >= 1000
                 && let Some(c_index) = content_index.read().as_ref()
@@ -1158,19 +1198,19 @@ fn handle_file_upsert(
     path: &Path,
     metadata: &Arc<RwLock<MetadataStore>>,
     content_index: &Arc<RwLock<Option<ContentIndex>>>,
-) {
+) -> bool {
     // Skip entries whose parent directory is already gone: creating them would
     // leave orphan rows behind after a directory removal.
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && !parent.exists()
     {
-        return;
+        return true;
     }
 
     let meta = match std::fs::metadata(path) {
         Ok(meta) => meta,
-        Err(_) => return,
+        Err(_) => return false,
     };
 
     let is_dir = meta.is_dir();
@@ -1213,7 +1253,7 @@ fn handle_file_upsert(
     {
         let mut metadata_guard = metadata.write();
         if !path_matches_version(path, modified, meta.len()) {
-            return;
+            return false;
         }
         metadata_guard.add(entry);
     }
@@ -1268,36 +1308,60 @@ fn handle_file_upsert(
     } else {
         (None, false)
     };
-    if attempted_read {
-        let _ = update_pending_if_current(path, modified, meta.len(), metadata, retry);
+    if attempted_read && retry {
+        let _ = update_pending_if_current(path, modified, meta.len(), metadata, true);
     }
     if let Some(content) = content.as_deref() {
-        let _ = apply_if_current_version(path, modified, meta.len(), metadata, || {
+        let mut index_ok = content_index.read().is_none();
+        let applied = apply_if_current_version(path, modified, meta.len(), metadata, || {
             if let Some(c_index) = content_index.read().as_ref() {
-                let _ = c_index.add_or_update(
-                    path,
-                    &name,
-                    content,
-                    modified,
-                    meta.len(),
-                    extension.as_deref(),
-                );
+                index_ok = c_index
+                    .add_or_update(
+                        path,
+                        &name,
+                        content,
+                        modified,
+                        meta.len(),
+                        extension.as_deref(),
+                    )
+                    .is_ok();
             }
         });
+        if applied && index_ok {
+            let committed = content_index
+                .read()
+                .as_ref()
+                .is_none_or(|c_index| c_index.commit().is_ok());
+            let _ = update_pending_if_current(path, modified, meta.len(), metadata, !committed);
+        } else if applied {
+            let _ = update_pending_if_current(path, modified, meta.len(), metadata, true);
+        }
     } else if attempted_read && !retry {
-        let _ = apply_if_current_version(path, modified, meta.len(), metadata, || {
-            if let Some(c_index) = content_index.read().as_ref() {
-                // Retire old text when a later read definitively has none;
-                // skipped reads (cloud placeholder, names-only, non-indexable)
-                // and retries keep it until a real extraction completes.
-                let _ = c_index.remove(path);
-            }
-        });
+        let mut index_ok = content_index.read().is_none();
+        let applied = path_matches_version(path, modified, meta.len())
+            && apply_if_current_version(path, modified, meta.len(), metadata, || {
+                if let Some(c_index) = content_index.read().as_ref() {
+                    // Retire old text when a later read definitively has none;
+                    // skipped reads (cloud placeholder, names-only, non-indexable)
+                    // and retries keep it until a real extraction completes.
+                    index_ok = c_index.remove(path).is_ok();
+                }
+            });
+        if applied && index_ok {
+            let committed = content_index
+                .read()
+                .as_ref()
+                .is_none_or(|c_index| c_index.commit().is_ok());
+            let _ = update_pending_if_current(path, modified, meta.len(), metadata, !committed);
+        } else if applied || !path_matches_version(path, modified, meta.len()) {
+            let _ = update_pending_if_current(path, modified, meta.len(), metadata, true);
+        }
     }
 
     if !is_dir && is_image && !is_cloud_placeholder(&meta) {
         assign_image_burst(path, content.as_deref(), metadata);
     }
+    true
 }
 
 /// Removes a path from metadata and the content index.

@@ -1521,6 +1521,24 @@ impl IndexerManager {
                 );
             }
 
+            // Commit search-index writes before persisting completion flags.
+            // If this fails, leave completed paths pending so the next crawl
+            // retries them instead of skipping an uncommitted removal.
+            let mut content_commit_ok = true;
+            if pending_commits > 0
+                && let Some(c_index) = content_index.read().as_ref()
+                && let Err(error) = c_index.commit()
+            {
+                content_commit_ok = false;
+                crate::say_err!("[Kensaku Indexer] content commit failed: {error}");
+            }
+            if !content_commit_ok {
+                let mut store = metadata.write();
+                for path in &completed_paths {
+                    store.set_content_pending(path);
+                }
+            }
+
             // Commit the SQLite transaction (batched writes)
             if let Some(db) = metadata.read().db() {
                 let _ = db.commit_transaction();
@@ -1631,8 +1649,10 @@ impl IndexerManager {
             }
 
             // Final commit
-            if let Some(c_index) = content_index.read().as_ref() {
-                let _ = c_index.commit();
+            if let Some(c_index) = content_index.read().as_ref()
+                && let Err(error) = c_index.commit()
+            {
+                crate::say_err!("[Kensaku Indexer] final content commit failed: {error}");
             }
 
             last_reconcile_unix_secs.store(now_unix_secs(), Ordering::Relaxed);
