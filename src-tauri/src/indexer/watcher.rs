@@ -1053,7 +1053,7 @@ fn reindex_subtree_with_stop(
         );
         let mut pending_commits = 0usize;
 
-        for entry in entries {
+        for mut entry in entries {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
@@ -1084,10 +1084,20 @@ fn reindex_subtree_with_stop(
                 .extension
                 .is_some_and(image_util::is_supported_image_extension);
 
+            entry.content_pending = is_indexable && !is_cloud_placeholder_path(&path);
             {
                 let mut metadata_guard = metadata.write();
                 if !path_matches_version(&path, modified, size) {
-                    metadata_guard.set_content_pending(&path);
+                    let known = metadata_guard.get(&path).is_some();
+                    if known {
+                        metadata_guard.set_content_pending(&path);
+                    }
+                    drop(metadata_guard);
+                    if !known {
+                        // A newly discovered child has no row to mark pending;
+                        // process the current version directly instead.
+                        let _ = handle_file_upsert(&path, &metadata, &content_index);
+                    }
                     continue;
                 }
                 metadata_guard.add(entry);
@@ -1129,8 +1139,7 @@ fn reindex_subtree_with_stop(
             );
             if retry {
                 let _ = update_pending_if_current(&path, modified, size, &metadata, true);
-            }
-            if let Some(content) = content.as_deref() {
+            } else if let Some(content) = content.as_deref() {
                 let mut index_ok = content_index.read().is_none();
                 if apply_if_current_version(&path, modified, size, &metadata, || {
                     if let Some(c_index) = content_index.read().as_ref() {
@@ -1152,7 +1161,7 @@ fn reindex_subtree_with_stop(
                     );
                     pending_commits += 1;
                 }
-            } else if !retry && path_matches_version(&path, modified, size) {
+            } else if path_matches_version(&path, modified, size) {
                 let mut index_ok = content_index.read().is_none();
                 if apply_if_current_version(&path, modified, size, &metadata, || {
                     if let Some(c_index) = content_index.read().as_ref() {
@@ -1174,7 +1183,7 @@ fn reindex_subtree_with_stop(
                     );
                     pending_commits += 1;
                 }
-            } else if !retry && !path_matches_version(&path, modified, size) {
+            } else if !path_matches_version(&path, modified, size) {
                 let _ = update_pending_if_current(&path, modified, size, &metadata, true);
             }
             if pending_commits >= 1000
@@ -1236,6 +1245,9 @@ fn handle_file_upsert(
     let (dev, ino) = file_identity(&meta);
     let char_bloom = crate::search::fuzzy::compute_char_mask(&name);
 
+    let will_read = !is_dir
+        && !is_cloud_placeholder(&meta)
+        && (is_indexable_extension(extension.as_deref()) || is_indexable_file_name(&name));
     let entry = FileEntry {
         id: 0,
         path: path.to_path_buf(),
@@ -1247,7 +1259,7 @@ fn handle_file_upsert(
         dev,
         ino,
         char_bloom,
-        content_pending: false,
+        content_pending: will_read,
     };
 
     {
@@ -1310,8 +1322,7 @@ fn handle_file_upsert(
     };
     if attempted_read && retry {
         let _ = update_pending_if_current(path, modified, meta.len(), metadata, true);
-    }
-    if let Some(content) = content.as_deref() {
+    } else if let Some(content) = content.as_deref() {
         let mut index_ok = content_index.read().is_none();
         let applied = apply_if_current_version(path, modified, meta.len(), metadata, || {
             if let Some(c_index) = content_index.read().as_ref() {
@@ -1336,7 +1347,7 @@ fn handle_file_upsert(
         } else if applied {
             let _ = update_pending_if_current(path, modified, meta.len(), metadata, true);
         }
-    } else if attempted_read && !retry {
+    } else if attempted_read {
         let mut index_ok = content_index.read().is_none();
         let applied = path_matches_version(path, modified, meta.len())
             && apply_if_current_version(path, modified, meta.len(), metadata, || {

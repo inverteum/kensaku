@@ -1411,7 +1411,15 @@ impl IndexerManager {
                     {
                         // Search index first: a crash between the two leaves
                         // files pending (re-read), never indexed-but-forgotten.
-                        let _ = c_index.commit();
+                        if let Err(error) = c_index.commit() {
+                            crate::say_err!(
+                                "[Kensaku Indexer] mid-crawl content commit failed: {error}"
+                            );
+                            let mut store = metadata.write();
+                            for path in &completed_paths {
+                                store.set_content_pending(path);
+                            }
+                        }
                         if let Some(db) = db_handle.as_ref()
                             && let Err(e) = db.commit_and_reopen()
                         {
