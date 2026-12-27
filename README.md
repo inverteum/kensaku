@@ -171,7 +171,7 @@ Stuck on something? [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [docs
 
 ## What's next
 
-- **A glass theme and more customization.**
+- **More customization.**
 - **Launch apps too.** Type "term", open Terminal.
 - **Optional internet search,** off by default and kept separate from local results.
 - **macOS signing and notarization.**

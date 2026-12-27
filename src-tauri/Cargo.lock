@@ -2895,7 +2895,7 @@ dependencies = [
 
 [[package]]
 name = "kensaku"
-version = "1.0.20"
+version = "1.0.21"
 dependencies = [
  "auto-launch",
  "base64 0.23.1",

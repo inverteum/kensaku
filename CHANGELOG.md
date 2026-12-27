@@ -5,6 +5,8 @@ versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.21] — 2026-12-27
+
 ### Added
 - **A friendly download page** at <https://yjid.github.io/kensaku/>. It detects
   the visitor's OS, highlights the matching Windows, macOS, or Linux build, and
