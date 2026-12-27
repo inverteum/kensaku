@@ -1195,7 +1195,7 @@ impl IndexerManager {
                             // indexing. The vectors travel with the text so the
                             // semantic tier never has to touch the file again.
                             let (units, content_hash) = match (model.as_ref(), content.as_deref()) {
-                                (Some(model), Some(text)) if !text.trim().is_empty() => {
+                                (Some(model), Some(text)) if !retry && !text.trim().is_empty() => {
                                     let chunks = chunk_text(text, job.size as usize);
                                     let vectors: Vec<(usize, usize, Vec<i8>)> = chunks
                                         .into_par_iter()
@@ -1249,7 +1249,8 @@ impl IndexerManager {
                     if !work.retry {
                         completed_paths.insert(work.path.clone());
                     }
-                    if let Some(ref content) = work.content
+                    if !work.retry
+                        && let Some(ref content) = work.content
                         && let Some(c_index) = c_index
                     {
                         let _ = c_index.add_or_update(
@@ -1331,7 +1332,8 @@ impl IndexerManager {
                     // and leaves the node for the embed worker instead of deleting
                     // searchable text.
                     let mut units_ok = embed_model_id.is_none() || db_handle.is_some();
-                    if let Some(model_id) = embed_model_id
+                    if !work.retry
+                        && let Some(model_id) = embed_model_id
                         && let Some(db) = db_handle.as_ref()
                     {
                         for (start, end, vector) in &work.units {
@@ -1362,7 +1364,7 @@ impl IndexerManager {
                                 }
                             }
                         }
-                        if !work.retry && units_ok {
+                        if units_ok {
                             if let Some(hash) = work.content_hash.as_deref() {
                                 let _ = db.update_node_indexed_gen(work.node_id, 1, Some(hash));
                             } else {

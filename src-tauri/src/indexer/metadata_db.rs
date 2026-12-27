@@ -964,8 +964,13 @@ impl MetadataDb {
         })();
         match result {
             Ok(value) => {
-                conn.execute("RELEASE SAVEPOINT finish_empty_embedding_node", [])
-                    .map_err(|e| format!("Failed to release finish savepoint: {}", e))?;
+                if let Err(error) =
+                    conn.execute("RELEASE SAVEPOINT finish_empty_embedding_node", [])
+                {
+                    let _ = conn.execute("ROLLBACK TO SAVEPOINT finish_empty_embedding_node", []);
+                    let _ = conn.execute("RELEASE SAVEPOINT finish_empty_embedding_node", []);
+                    return Err(format!("Failed to release finish savepoint: {}", error));
+                }
                 Ok(value)
             }
             Err(error) => {
