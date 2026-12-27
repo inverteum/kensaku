@@ -12,6 +12,7 @@
   "resultCount": "{{count}} results",
   "resultCount_one": "{{count}} result",
   "resultCount_other": "{{count}} results",
+  "screenReaderResult": "Result {{position}} of {{count}}: {{name}}",
   "modes": {
     "ranked": "Ranked",
     "exhaustive": "Exhaustive"

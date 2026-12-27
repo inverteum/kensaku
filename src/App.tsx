@@ -27,7 +27,7 @@ import { DetailsDialog } from "./components/DetailsDialog";
 import { SearchBar } from "./components/SearchBar";
 import { CategoryChips } from "./components/CategoryChips";
 import { ResultControls } from "./components/ResultControls";
-import { VirtualGrid } from "./components/VirtualGrid";
+import { RESULTS_LISTBOX_ID, VirtualGrid, resultOptionId } from "./components/VirtualGrid";
 import { FileRow } from "./components/FileRow";
 import { rangeSelect, toggle, type SelectMods } from "./lib/selection";
 import { normalizeTheme } from "./hooks/useTheme";
@@ -925,6 +925,17 @@ function App() {
     [home],
   );
   const navList = hasQuery ? displayResults : homeNavList;
+  const selectedResult =
+    hasQuery && selectedIndex >= 0 && selectedIndex < displayResults.length
+      ? displayResults[selectedIndex]
+      : undefined;
+
+  // Keep the keyboard cursor valid when a result set shrinks beneath it.
+  useEffect(() => {
+    if (displayResults.length > 0 && selectedIndex >= displayResults.length) {
+      setSelectedIndex(displayResults.length - 1);
+    }
+  }, [displayResults.length, selectedIndex]);
 
   const pickRow = useCallback(
     (idx: number, mods?: SelectMods) => {
@@ -1409,6 +1420,11 @@ function App() {
                 onFocusInput={() => {}}
                 resultCount={results.length}
                 total={total}
+                listboxId={RESULTS_LISTBOX_ID}
+                listExpanded={displayResults.length > 0}
+                activeOptionId={selectedResult ? resultOptionId(selectedIndex) : undefined}
+                activeOptionLabel={selectedResult?.filename}
+                activeOptionIndex={selectedIndex}
                 trailing={
                   <button
                     type="button"
@@ -1567,6 +1583,7 @@ function App() {
                 >
                   {displayResults.length > 0 ? (
                     <VirtualGrid
+                      listboxId={RESULTS_LISTBOX_ID}
                       items={displayResults}
                       getKey={(res) => res.path}
                       cardHeight={(w) => w * 0.625 + 56}
@@ -1582,6 +1599,7 @@ function App() {
                       renderItem={(res, idx) =>
                         view === "list" ? (
                           <FileRow
+                            id={resultOptionId(idx)}
                             item={{ path: res.path, filename: res.filename, file_size: res.file_size, modified: res.modified, is_dir: res.is_dir }}
                             query={query}
                             selected={isRowSelected(res.path, idx)}
@@ -1592,6 +1610,7 @@ function App() {
                           />
                         ) : (
                           <ResultItem
+                            id={resultOptionId(idx)}
                             result={res}
                             query={query}
                             index={idx}

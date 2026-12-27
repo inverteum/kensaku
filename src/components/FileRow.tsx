@@ -20,6 +20,7 @@ export interface FileRowItem {
 export const FILE_ROW_HEIGHT = 52;
 
 export const FileRow = React.memo(function FileRow({
+  id,
   item,
   query = "",
   selected = false,
@@ -28,6 +29,7 @@ export const FileRow = React.memo(function FileRow({
   onOpen,
   onContextMenu,
 }: {
+  id?: string;
   item: FileRowItem;
   query?: string;
   selected?: boolean;
@@ -44,7 +46,8 @@ export const FileRow = React.memo(function FileRow({
 
   return (
     <div
-      role="row"
+      id={id}
+      role="option"
       aria-selected={selected}
       title={item.path}
       onMouseDown={(e) => {

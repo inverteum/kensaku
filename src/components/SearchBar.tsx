@@ -14,6 +14,13 @@ interface SearchBarProps {
   resultCount: number;
   /** Total matches before the display limit, when known. */
   total?: number;
+  /** The results listbox this input controls while it is expanded. */
+  listboxId?: string;
+  listExpanded?: boolean;
+  /** The option currently referenced by aria-activedescendant. */
+  activeOptionId?: string;
+  activeOptionLabel?: string;
+  activeOptionIndex?: number;
   /** Icon buttons rendered at the right end of the capsule (settings). */
   trailing?: React.ReactNode;
 }
@@ -25,6 +32,11 @@ export function SearchBar({
   onFocusInput,
   resultCount,
   total,
+  listboxId,
+  listExpanded = false,
+  activeOptionId,
+  activeOptionLabel,
+  activeOptionIndex,
   trailing,
 }: SearchBarProps) {
   const [phIdx, setPhIdx] = useState(0);
@@ -53,6 +65,17 @@ export function SearchBar({
   const isCommandMode = query.startsWith(">") || query.startsWith("/");
   const count = total && total > resultCount ? total : resultCount;
   const Glyph = isCommandMode ? Terminal : Search;
+  const liveMessage = listExpanded
+    ? activeOptionLabel
+      ? t("screenReaderResult", {
+          position: (activeOptionIndex ?? 0) + 1,
+          count,
+          name: activeOptionLabel,
+        })
+      : count > 0
+        ? t("resultCount", { count })
+        : ""
+    : "";
 
   return (
     <div data-tauri-drag-region className="px-3.5 pb-1.5 pt-2.5">
@@ -61,6 +84,7 @@ export function SearchBar({
         <input
           ref={inputRef}
           type="text"
+          role="combobox"
           value={query}
           spellCheck={false}
           autoComplete="off"
@@ -69,9 +93,17 @@ export function SearchBar({
           placeholder={isCommandMode ? t("command") : placeholders[phIdx % placeholders.length]}
           onFocus={onFocusInput}
           aria-label={tc("actions.search")}
+          aria-expanded={listExpanded}
+          aria-controls={listExpanded ? listboxId : undefined}
+          aria-haspopup="listbox"
+          aria-autocomplete="list"
+          aria-activedescendant={listExpanded ? activeOptionId : undefined}
           className="min-w-0 flex-1 bg-transparent text-[19px] font-medium leading-none tracking-[-0.022em] text-fg outline-none placeholder:font-normal placeholder:text-subtle"
           style={{ caretColor: "var(--blue)" }}
         />
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {liveMessage}
+        </div>
 
         {query && !isCommandMode && (
           <span key={count} className="t-meta fade-in shrink-0 text-subtle">

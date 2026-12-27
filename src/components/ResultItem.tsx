@@ -16,6 +16,7 @@ import type { SelectMods } from "../lib/selection";
 export type ResultView = "grid" | "list";
 
 interface ResultItemProps {
+  id?: string;
   result: SearchResult;
   query: string;
   index: number;
@@ -30,7 +31,7 @@ interface ResultItemProps {
 }
 
 export const ResultItem = React.memo<ResultItemProps>(
-  ({ result, query, index, isSelected, onSelect, onOpen, onContextMenu, showThumbs }) => {
+  ({ id, result, query, index, isSelected, onSelect, onOpen, onContextMenu, showThumbs }) => {
     const { t } = useTranslation("common");
     const imageEligible = Boolean(showThumbs) && !result.is_dir && isThumbImage(result.filename);
     const { src: thumbSrc, failed: thumbFailed } = useThumbnail(result.path, imageEligible);
@@ -44,7 +45,9 @@ export const ResultItem = React.memo<ResultItemProps>(
 
     return (
       <button
+        id={id}
         type="button"
+        role="option"
         onMouseDown={(e) => {
           if (e.shiftKey) e.preventDefault();
         }}
@@ -107,5 +110,6 @@ export const ResultItem = React.memo<ResultItemProps>(
     prev.isSelected === next.isSelected &&
     prev.query === next.query &&
     prev.index === next.index &&
+    prev.id === next.id &&
     prev.showThumbs === next.showThumbs,
 );
