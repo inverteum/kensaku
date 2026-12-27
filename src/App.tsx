@@ -401,9 +401,9 @@ function App() {
       return;
     }
 
+    const seq = ++currentSeqRef.current;
     setSearchPending(true);
     const timer = setTimeout(async () => {
-      const seq = ++currentSeqRef.current;
       queryRef.current = query;
       try {
         const res = await invoke<SearchResponse>("search", { query: query.trim(), sort });
@@ -1432,10 +1432,12 @@ function App() {
                 resultCount={results.length}
                 total={total}
                 listboxId={RESULTS_LISTBOX_ID}
-                listExpanded={displayResults.length > 0}
-                activeOptionId={selectedResult ? resultOptionId(selectedIndex) : undefined}
-                activeOptionLabel={selectedResult?.filename}
-                activeOptionIndex={selectedIndex}
+                listExpanded={rowsAreCurrent && displayResults.length > 0}
+                activeOptionId={
+                  rowsAreCurrent && selectedResult ? resultOptionId(selectedIndex) : undefined
+                }
+                activeOptionLabel={rowsAreCurrent ? selectedResult?.filename : undefined}
+                activeOptionIndex={rowsAreCurrent ? selectedIndex : undefined}
                 announcementCount={announcementCount}
                 emptyReady={noResults && rowsAreCurrent && !searchPending}
                 trailing={
