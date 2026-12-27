@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type RefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,10 +17,13 @@ const rows = Array.from({ length: 130 }, (_, i) => {
   };
 });
 
+let mockedRows = rows;
+
 vi.mock("react-i18next", () => {
   const templates: Record<string, string> = {
     screenReaderResult: "Result {{position}} of {{count}}: {{name}}",
     resultCount: "{{count}} results",
+    emptyResults: "No results",
     listboxLabel: "Search results",
   };
   const t = (key: string, opts: Record<string, unknown> = {}) =>
@@ -40,7 +43,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "search") {
       const offset = args?.offset ?? 0;
       return {
-        results: rows.slice(offset, offset + 50),
+        results: mockedRows.slice(offset, offset + 50),
         seq: 0,
         active_filters: [],
         hints: [],
@@ -72,6 +75,7 @@ import zhResults from "../locales/zh/results.json";
 import zhSearch from "../locales/zh/search.json";
 import App from "../App";
 import { FileRow } from "./FileRow";
+import { SearchBar } from "./SearchBar";
 import { VirtualGrid } from "./VirtualGrid";
 
 const settle = async () => {
@@ -84,6 +88,7 @@ describe("search accessibility", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
   beforeEach(() => {
+    mockedRows = rows;
     Element.prototype.scrollIntoView = () => undefined;
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     window.matchMedia ??= (() => ({
@@ -119,6 +124,8 @@ describe("search accessibility", () => {
     const active = document.getElementById(activeId)!;
     expect(active.getAttribute("role")).toBe("option");
     expect(active.getAttribute("aria-selected")).toBe("true");
+    expect(active.getAttribute("aria-posinset")).toBe("1");
+    expect(active.getAttribute("aria-setsize")).toBe("130");
     expect(active.textContent).toContain("report-0.txt");
     expect(container.querySelector('[role="row"]')).toBeNull();
 
@@ -143,6 +150,88 @@ describe("search accessibility", () => {
     act(() => root.unmount());
   });
 
+  it("announces the filtered count and option positions separately from the visible total", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const inputRef = { current: null } as RefObject<HTMLInputElement | null>;
+    act(() => {
+      root.render(
+        <SearchBar
+          query="report"
+          setQuery={() => undefined}
+          inputRef={inputRef}
+          onFocusInput={() => undefined}
+          resultCount={10}
+          total={10}
+          listboxId="filtered-listbox"
+          listExpanded
+          activeOptionId="filtered-option-2"
+          activeOptionLabel="report-1.txt"
+          activeOptionIndex={1}
+          announcementCount={2}
+        />,
+      );
+    });
+    const status = container.querySelector<HTMLElement>('[role="status"]')!;
+    expect(status.textContent).toBe("Result 2 of 2: report-1.txt");
+    expect(container.textContent).toContain("10 results");
+    act(() => root.unmount());
+  });
+
+  it("announces an empty completed search but stays quiet before results are ready", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const inputRef = { current: null } as RefObject<HTMLInputElement | null>;
+    act(() => {
+      root.render(
+        <SearchBar
+          query="zzz"
+          setQuery={() => undefined}
+          inputRef={inputRef}
+          onFocusInput={() => undefined}
+          resultCount={0}
+          total={0}
+          listExpanded={false}
+          emptyReady
+        />,
+      );
+    });
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("No results");
+    act(() => {
+      root.render(
+        <SearchBar
+          query="zzz"
+          setQuery={() => undefined}
+          inputRef={inputRef}
+          onFocusInput={() => undefined}
+          resultCount={0}
+          total={0}
+          listExpanded={false}
+          emptyReady={false}
+        />,
+      );
+    });
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("");
+    act(() => root.unmount());
+  });
+
+  it("announces an empty search result after the search settles", async () => {
+    mockedRows = [];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => root.render(<App />));
+    await settle();
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[role="status"][aria-live="polite"]')?.textContent).toBe(
+      "No results",
+    );
+    act(() => root.unmount());
+  });
+
   it("renders list rows as selectable options", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -160,6 +249,8 @@ describe("search accessibility", () => {
           }}
           query="report"
           selected
+          ariaPosInSet={3}
+          ariaSetSize={10}
           onSelect={() => undefined}
           onOpen={() => undefined}
         />,
@@ -168,6 +259,8 @@ describe("search accessibility", () => {
     const row = document.getElementById("row-option")!;
     expect(row.getAttribute("role")).toBe("option");
     expect(row.getAttribute("aria-selected")).toBe("true");
+    expect(row.getAttribute("aria-posinset")).toBe("3");
+    expect(row.getAttribute("aria-setsize")).toBe("10");
     expect(container.querySelector('[role="row"]')).toBeNull();
     act(() => root.unmount());
   });

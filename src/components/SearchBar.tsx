@@ -21,6 +21,10 @@ interface SearchBarProps {
   activeOptionId?: string;
   activeOptionLabel?: string;
   activeOptionIndex?: number;
+  /** Count to announce and place options within (filter-aware). */
+  announcementCount?: number;
+  /** True after a search completes with no matching results. */
+  emptyReady?: boolean;
   /** Icon buttons rendered at the right end of the capsule (settings). */
   trailing?: React.ReactNode;
 }
@@ -37,6 +41,8 @@ export function SearchBar({
   activeOptionId,
   activeOptionLabel,
   activeOptionIndex,
+  announcementCount,
+  emptyReady = false,
   trailing,
 }: SearchBarProps) {
   const [phIdx, setPhIdx] = useState(0);
@@ -64,18 +70,21 @@ export function SearchBar({
 
   const isCommandMode = query.startsWith(">") || query.startsWith("/");
   const count = total && total > resultCount ? total : resultCount;
+  const spokenCount = announcementCount ?? count;
   const Glyph = isCommandMode ? Terminal : Search;
   const liveMessage = listExpanded
     ? activeOptionLabel
       ? t("screenReaderResult", {
           position: (activeOptionIndex ?? 0) + 1,
-          count,
+          count: spokenCount,
           name: activeOptionLabel,
         })
-      : count > 0
-        ? t("resultCount", { count })
+      : spokenCount > 0
+        ? t("resultCount", { count: spokenCount })
         : ""
-    : "";
+    : emptyReady
+      ? t("emptyResults")
+      : "";
 
   return (
     <div data-tauri-drag-region className="px-3.5 pb-1.5 pt-2.5">

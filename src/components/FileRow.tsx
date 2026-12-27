@@ -24,6 +24,8 @@ export const FileRow = React.memo(function FileRow({
   item,
   query = "",
   selected = false,
+  ariaPosInSet,
+  ariaSetSize,
   showThumbs = false,
   onSelect,
   onOpen,
@@ -31,6 +33,8 @@ export const FileRow = React.memo(function FileRow({
 }: {
   id?: string;
   item: FileRowItem;
+  ariaPosInSet?: number;
+  ariaSetSize?: number;
   query?: string;
   selected?: boolean;
   showThumbs?: boolean;
@@ -49,6 +53,8 @@ export const FileRow = React.memo(function FileRow({
       id={id}
       role="option"
       aria-selected={selected}
+      aria-posinset={ariaPosInSet}
+      aria-setsize={ariaSetSize}
       title={item.path}
       onMouseDown={(e) => {
         if (e.shiftKey) e.preventDefault();

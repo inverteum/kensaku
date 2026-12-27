@@ -910,6 +910,12 @@ function App() {
   // as search results (no snippet, FileName match) so preview, details and
   // open all share one code path with the search list.
   const hasQuery = query.trim() !== "";
+  const hasChipFilter = facetInclude.size > 0 || facetExclude.size > 0;
+  const announcementCount = hasChipFilter
+    ? displayResults.length
+    : total > results.length
+      ? total
+      : results.length;
   const homeNavList = useMemo(
     () =>
       (home?.recent ?? []).slice(0, 18).map((item) => ({
@@ -1425,6 +1431,8 @@ function App() {
                 activeOptionId={selectedResult ? resultOptionId(selectedIndex) : undefined}
                 activeOptionLabel={selectedResult?.filename}
                 activeOptionIndex={selectedIndex}
+                announcementCount={announcementCount}
+                emptyReady={noResults && rowsAreCurrent}
                 trailing={
                   <button
                     type="button"
@@ -1600,6 +1608,8 @@ function App() {
                         view === "list" ? (
                           <FileRow
                             id={resultOptionId(idx)}
+                            ariaPosInSet={idx + 1}
+                            ariaSetSize={announcementCount}
                             item={{ path: res.path, filename: res.filename, file_size: res.file_size, modified: res.modified, is_dir: res.is_dir }}
                             query={query}
                             selected={isRowSelected(res.path, idx)}
@@ -1611,6 +1621,8 @@ function App() {
                         ) : (
                           <ResultItem
                             id={resultOptionId(idx)}
+                            ariaPosInSet={idx + 1}
+                            ariaSetSize={announcementCount}
                             result={res}
                             query={query}
                             index={idx}
