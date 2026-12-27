@@ -118,6 +118,7 @@ function App() {
   const [facets, setFacets] = useState<Facets | undefined>(undefined);
   const [home, setHome] = useState<HomeData | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [searchPending, setSearchPending] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [facetInclude, setFacetInclude] = useState<Set<string>>(new Set());
@@ -375,6 +376,7 @@ function App() {
 
     const trimmed = query.trim();
     if (trimmed === "") {
+      setSearchPending(false);
       resultsQueryRef.current = "";
       resultsGenRef.current += 1;
       setResults([]);
@@ -388,6 +390,7 @@ function App() {
     }
 
     if (query.trim().startsWith("/")) {
+      setSearchPending(false);
       resultsQueryRef.current = "";
       resultsGenRef.current += 1;
       setResults([]);
@@ -398,6 +401,7 @@ function App() {
       return;
     }
 
+    setSearchPending(true);
     const timer = setTimeout(async () => {
       const seq = ++currentSeqRef.current;
       queryRef.current = query;
@@ -431,6 +435,7 @@ function App() {
           resultsQueryRef.current = query.trim();
           resultsSortRef.current = sort;
           resultsGenRef.current += 1;
+          setSearchPending(false);
           setResults(merged);
           setTotal(res.total ?? merged.length);
           setActiveFilters(res.active_filters);
@@ -1432,7 +1437,7 @@ function App() {
                 activeOptionLabel={selectedResult?.filename}
                 activeOptionIndex={selectedIndex}
                 announcementCount={announcementCount}
-                emptyReady={noResults && rowsAreCurrent}
+                emptyReady={noResults && rowsAreCurrent && !searchPending}
                 trailing={
                   <button
                     type="button"
