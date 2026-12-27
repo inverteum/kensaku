@@ -866,18 +866,32 @@ impl MetadataDb {
         &self,
         limit: usize,
     ) -> Result<Vec<(u64, PathBuf, u64, u64, Option<String>)>, String> {
+        self.get_nodes_for_embedding_excluding(limit, &[])
+    }
+
+    /// Like [`Self::get_nodes_for_embedding`] but skips deferred node ids so
+    /// one retryable file cannot starve older files in the queue.
+    #[allow(clippy::type_complexity)]
+    pub fn get_nodes_for_embedding_excluding(
+        &self,
+        limit: usize,
+        excluded: &[u64],
+    ) -> Result<Vec<(u64, PathBuf, u64, u64, Option<String>)>, String> {
         let conn = self.conn.lock();
+        let excluded_json = serde_json::to_string(excluded)
+            .map_err(|e| format!("Failed to encode embedding exclusions: {}", e))?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, path, size, modified, content_hash FROM nodes
                  WHERE is_dir = 0 AND indexed_gen = 0
+                   AND id NOT IN (SELECT value FROM json_each(?1))
                  ORDER BY modified DESC, size ASC
-                 LIMIT ?1",
+                 LIMIT ?2",
             )
             .map_err(|e| format!("Failed to prepare embedding query: {}", e))?;
 
         let rows = stmt
-            .query_map(params![limit as i64], |row| {
+            .query_map(params![excluded_json, limit as i64], |row| {
                 let id: i64 = row.get(0)?;
                 let path: String = row.get(1)?;
                 let size: i64 = row.get(2)?;
@@ -914,6 +928,95 @@ impl MetadataDb {
             .map_err(|e| format!("Failed to prepare indexed_gen update: {}", e))?;
         stmt.execute(params![indexed_gen, content_hash, node_id as i64])
             .map_err(|e| format!("Failed to update node indexed_gen: {}", e))?;
+        Ok(())
+    }
+
+    /// Marks a definitively-empty node processed, clears its content hash and
+    /// drops its old semantic units atomically, only if the node still has the
+    /// version the queue read. Returns `false` when a newer file version has
+    /// superseded the read.
+    pub fn finish_empty_embedding_node(
+        &self,
+        node_id: u64,
+        modified: u64,
+        size: u64,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock();
+        conn.execute("SAVEPOINT finish_empty_embedding_node", [])
+            .map_err(|e| format!("Failed to start finish savepoint: {}", e))?;
+        let result = (|| -> Result<bool, String> {
+            let updated = conn
+                .execute(
+                    "UPDATE nodes SET indexed_gen = 1, content_hash = NULL
+                     WHERE id = ?1 AND modified = ?2 AND size = ?3",
+                    params![node_id as i64, modified as i64, size as i64],
+                )
+                .map_err(|e| format!("Failed to finish embedding node: {}", e))?;
+            if updated == 0 {
+                return Ok(false);
+            }
+            conn.execute(
+                "DELETE FROM units WHERE node_id = ?1",
+                params![node_id as i64],
+            )
+            .map_err(|e| format!("Failed to delete units for node: {}", e))?;
+            Ok(true)
+        })();
+        match result {
+            Ok(value) => {
+                conn.execute("RELEASE SAVEPOINT finish_empty_embedding_node", [])
+                    .map_err(|e| format!("Failed to release finish savepoint: {}", e))?;
+                Ok(value)
+            }
+            Err(error) => {
+                let _ = conn.execute("ROLLBACK TO SAVEPOINT finish_empty_embedding_node", []);
+                let _ = conn.execute("RELEASE SAVEPOINT finish_empty_embedding_node", []);
+                Err(error)
+            }
+        }
+    }
+
+    /// Marks a version whose read kept failing as processed while preserving
+    /// its last-good vectors, only if that version is still current.
+    pub fn finish_unreadable_embedding_node(
+        &self,
+        node_id: u64,
+        modified: u64,
+        size: u64,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock();
+        let updated = conn
+            .execute(
+                "UPDATE nodes SET indexed_gen = 1
+                 WHERE id = ?1 AND modified = ?2 AND size = ?3",
+                params![node_id as i64, modified as i64, size as i64],
+            )
+            .map_err(|e| format!("Failed to finish unreadable embedding node: {}", e))?;
+        Ok(updated > 0)
+    }
+
+    /// Clears a stale content hash after a completed read when semantic
+    /// indexing is off, leaving indexed_gen untouched so a future semantic
+    /// pass still picks the node up.
+    pub fn clear_node_content_hash_only(&self, node_id: u64) -> Result<(), String> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE nodes SET content_hash = NULL
+             WHERE id = ?1 AND content_hash IS NOT NULL",
+            params![node_id as i64],
+        )
+        .map_err(|e| format!("Failed to clear node content hash: {}", e))?;
+        Ok(())
+    }
+
+    /// Marks a node processed while explicitly clearing its content hash.
+    pub fn clear_node_content_hash(&self, node_id: u64, indexed_gen: i64) -> Result<(), String> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE nodes SET indexed_gen = ?1, content_hash = NULL WHERE id = ?2",
+            params![indexed_gen, node_id as i64],
+        )
+        .map_err(|e| format!("Failed to clear node content hash: {}", e))?;
         Ok(())
     }
 
@@ -1906,6 +2009,35 @@ mod tests {
             reloaded.content_pending,
             "upsert must not reset a pending flag"
         );
+    }
+
+    #[test]
+    fn embedding_deferral_and_finish_version_guard() {
+        let temp = TempDb::new("embed-defer");
+        let db = temp.db();
+        let notebook = temp.dir.join("a.ipynb");
+        let notes = temp.dir.join("b.txt");
+        let notebook_id = db
+            .upsert(&entry(&notebook, false))
+            .expect("insert notebook");
+        let notes_id = db.upsert(&entry(&notes, false)).expect("insert notes");
+
+        let excluded = db
+            .get_nodes_for_embedding_excluding(10, &[notebook_id])
+            .expect("query excluded");
+        assert!(excluded.iter().any(|(id, ..)| *id == notes_id));
+        assert!(excluded.iter().all(|(id, ..)| *id != notebook_id));
+
+        assert!(
+            !db.finish_empty_embedding_node(notebook_id, 999, 1)
+                .expect("stale finish")
+        );
+        assert!(
+            db.finish_empty_embedding_node(notebook_id, 1, 1)
+                .expect("current finish")
+        );
+        let pending = db.get_nodes_for_embedding(10).expect("query pending");
+        assert!(pending.iter().all(|(id, ..)| *id != notebook_id));
     }
 
     #[test]

@@ -1098,6 +1098,10 @@ impl IndexerManager {
 
             let extract_done = AtomicUsize::new(0);
             let mut extracted_paths: HashSet<PathBuf> = HashSet::new();
+            // Every path whose extraction actually completed this crawl
+            // (including a definitive empty result). Cancellation or a skipped
+            // job leaves the path out, so pending rows stay pending.
+            let mut completed_paths: HashSet<PathBuf> = HashSet::new();
             // Files whose extraction did not finish this crawl. They keep (or
             // gain) the pending flag so the next crawl retries them; before,
             // a timed-out or OCR-less image was recorded as "no text" forever.
@@ -1242,6 +1246,9 @@ impl IndexerManager {
                 let index_guard = content_index.read();
                 let c_index = index_guard.as_ref();
                 for work in rx {
+                    if !work.retry {
+                        completed_paths.insert(work.path.clone());
+                    }
                     if let Some(ref content) = work.content
                         && let Some(c_index) = c_index
                     {
@@ -1265,6 +1272,13 @@ impl IndexerManager {
                             st.content_indexed = content_count;
                             Self::emit_status(&app_handle, &st);
                         }
+                    } else if !work.retry
+                        && let Some(c_index) = c_index
+                    {
+                        // A completed read with no text must not leave the
+                        // previous text searchable; incomplete reads keep it.
+                        let _ = c_index.remove(&work.path);
+                        pending_commits += 1;
                     }
 
                     if let Some(signature) = work.image_sig.as_deref()
@@ -1348,12 +1362,22 @@ impl IndexerManager {
                                 }
                             }
                         }
-                        if units_ok {
-                            let _ = db.update_node_indexed_gen(
-                                work.node_id,
-                                1,
-                                work.content_hash.as_deref(),
-                            );
+                        if !work.retry && units_ok {
+                            if let Some(hash) = work.content_hash.as_deref() {
+                                let _ = db.update_node_indexed_gen(work.node_id, 1, Some(hash));
+                            } else {
+                                // Empty content must clear any hash from the
+                                // file's former text, not preserve it.
+                                let _ = db.clear_node_content_hash(work.node_id, 1);
+                            }
+                        }
+                    }
+
+                    if !work.retry && embed_model_id.is_none() && work.node_id > 0 {
+                        // Semantic indexing is off: clear any stale hash from
+                        // a previous semantic run without marking indexed_gen.
+                        if let Some(db) = db_handle.as_ref() {
+                            let _ = db.clear_node_content_hash_only(work.node_id);
                         }
                     }
 
@@ -1432,6 +1456,11 @@ impl IndexerManager {
             let ocr_on = crate::indexer::extract::ocr_enabled();
             for path in &pending_images {
                 if retry_paths.contains(path) {
+                    continue;
+                }
+                if !completed_paths.contains(path) {
+                    // Cancelled or never started: leave pending so the next
+                    // crawl resumes the extraction instead of skipping it.
                     continue;
                 }
                 if !extracted_paths.contains(path)
